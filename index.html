@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#1f3864">
+<title>Asistencia NFC</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root{--azul:#1f3864;--ok:#1e8e3e;--warn:#e37400;--err:#c5221f;--info:#1a73e8;--gris:#5f6368;--bg:#f1f3f4}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;font-family:system-ui,-apple-system,Roboto,sans-serif;background:var(--bg);color:#202124}
+  header{background:var(--azul);color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center}
+  header h1{font-size:17px;margin:0}
+  header small{opacity:.85;font-size:12px}
+  .pantalla{display:none;padding:16px;max-width:520px;margin:0 auto}
+  .pantalla.activa{display:block}
+  .tarjeta{background:#fff;border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+  label{display:block;font-size:13px;color:var(--gris);margin:10px 0 4px}
+  input,select{width:100%;padding:12px;font-size:16px;border:1px solid #dadce0;border-radius:10px}
+  button{width:100%;padding:14px;font-size:16px;font-weight:600;border:0;border-radius:10px;background:var(--azul);color:#fff;margin-top:12px}
+  button.sec{background:#e8eaed;color:#202124}
+  button.peligro{background:#fce8e6;color:var(--err)}
+  button:disabled{opacity:.5}
+  .msg{font-size:14px;margin-top:10px;min-height:18px}
+  .msg.error{color:var(--err)}
+  .aviso{background:#fef7e0;color:#7a4f01;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}
+  #estado{border-radius:16px;padding:22px 16px;text-align:center;color:#fff;background:var(--gris);min-height:230px;display:flex;flex-direction:column;justify-content:center;align-items:center;transition:background .2s}
+  #estado.ok{background:var(--ok)} #estado.warn{background:var(--warn)} #estado.error{background:var(--err)}
+  #estado.info{background:var(--info)} #estado.enviando{background:#455a64} #estado.offline{background:#6d4c41}
+  #estado .titulo{font-size:28px;font-weight:800;letter-spacing:.5px}
+  #estado .nombre{font-size:22px;font-weight:600;margin-top:8px}
+  #estado .detalle{font-size:15px;opacity:.95;margin-top:6px}
+  #estado img{width:96px;height:96px;border-radius:50%;object-fit:cover;border:3px solid #fff;margin-bottom:10px;display:none}
+  .barra{display:flex;gap:8px;font-size:13px;color:var(--gris);margin:10px 0}
+  .chip{background:#fff;border-radius:20px;padding:5px 10px;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+  .chip.rojo{background:#fce8e6;color:var(--err)}
+  ul{list-style:none;margin:0;padding:0}
+  li{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #f1f3f4;font-size:14px}
+  li span:last-child{font-weight:600}
+  .p{color:var(--ok)} .t{color:var(--warn)} .y{color:var(--info)} .e{color:var(--err)}
+  .fila{display:flex;gap:8px} .fila button{margin-top:8px}
+  #panelAdmin{display:none}
+  .uid{font-family:monospace;font-size:15px;background:#f1f3f4;padding:6px 8px;border-radius:6px;display:inline-block}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Asistencia NFC</h1><small id="hdrInfo">Sin sesión</small></div>
+  <small id="hdrRed">●</small>
+</header>
+
+<!-- 1. CONFIGURACIÓN DEL DISPOSITIVO -->
+<section id="pSetup" class="pantalla">
+  <div class="tarjeta">
+    <h3 style="margin-top:0">Configurar dispositivo</h3>
+    <div class="aviso">Se hace una sola vez. El token identifica a este celular ante el sistema. No lo compartas.</div>
+    <label>URL del backend (termina en /exec)</label>
+    <input id="inUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+    <label>Token del dispositivo</label>
+    <input id="inToken" type="password" placeholder="64 caracteres" autocomplete="off">
+    <button id="btnGuardarCfg">Guardar</button>
+    <button id="btnCancelarCfg" class="sec">Cancelar</button>
+    <div id="msgSetup" class="msg"></div>
+  </div>
+</section>
+
+<!-- 2. LOGIN DEL OPERADOR -->
+<section id="pLogin" class="pantalla">
+  <div id="avisoNfc" class="aviso" style="display:none"></div>
+  <div class="tarjeta">
+    <h3 style="margin-top:0">Iniciar turno</h3>
+    <label>PIN del operador</label>
+    <input id="inPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off">
+    <button id="btnLogin">Ingresar</button>
+    <div id="msgLogin" class="msg"></div>
+  </div>
+  <button id="btnIrSetup" class="sec">Configurar dispositivo</button>
+</section>
+
+<!-- 3. LECTURA -->
+<section id="pLectura" class="pantalla">
+  <div id="estado">
+    <img id="foto" alt="">
+    <div class="titulo" id="eTitulo">NFC inactivo</div>
+    <div class="nombre" id="eNombre">Presione "Iniciar lectura"</div>
+    <div class="detalle" id="eDetalle"></div>
+  </div>
+  <button id="btnScan">▶ Iniciar lectura</button>
+
+  <div class="barra">
+    <span class="chip" id="chipHoy">Hoy: 0</span>
+    <span class="chip" id="chipCola">Pendientes: 0</span>
+    <span class="chip" id="chipModo" style="display:none">MODO ENROLAR</span>
+  </div>
+
+  <div id="panelAdmin" class="tarjeta">
+    <strong>Herramientas ADMIN</strong>
+    <div class="fila">
+      <button id="btnEnrolar" class="sec">Modo enrolar: OFF</button>
+      <button id="btnRefrescar" class="sec">Actualizar lista</button>
+    </div>
+    <div id="boxEnrolar" style="display:none;margin-top:10px">
+      <div>Llavero leído: <span class="uid" id="uidEnrolar">—</span></div>
+      <label>Asignar a alumno (sin llavero)</label>
+      <select id="selAlumno"></select>
+      <button id="btnAsignar" disabled>Asignar llavero</button>
+    </div>
+    <label>Registro manual por UID (pruebas o llavero dañado)</label>
+    <div class="fila">
+      <input id="inUidManual" placeholder="04A1B2C3D4E501" autocomplete="off">
+      <button id="btnManual" style="width:auto;padding:0 18px">Enviar</button>
+    </div>
+  </div>
+
+  <div class="tarjeta">
+    <strong>Últimos registros</strong>
+    <ul id="lista"><li><span>—</span><span></span></li></ul>
+  </div>
+
+  <button id="btnLogout" class="peligro">Cerrar turno</button>
+</section>
+
+<script>
+'use strict';
+/* ================= ESTADO ================= */
+const LS = { cfg: 'asis_cfg', ses: 'asis_ses', alumnos: 'asis_alumnos', sin: 'asis_sin', cola: 'asis_cola', hoy: 'asis_hoy', rec: 'asis_rec' };
+const SESION_HORAS = 6;
+const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const $ = id => document.getElementById(id);
+
+let cfg = load(LS.cfg);
+let ses = load(LS.ses);
+let alumnos = load(LS.alumnos) || [];
+let sinLlavero = load(LS.sin) || [];
+let cola = load(LS.cola) || [];
+let recientes = load(LS.rec) || [];
+let lector = null, leyendo = false, modoEnrolar = false, sincronizando = false;
+let ultimo = { uid: '', t: 0 };
+let uidPendienteEnrolar = '';
+
+const hoyStr = () => new Date().toLocaleDateString('en-CA');
+const horaStr = (d) => (d || new Date()).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const normUid = u => String(u || '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+
+/* ================= NAVEGACIÓN ================= */
+function ir(p) {
+  document.querySelectorAll('.pantalla').forEach(s => s.classList.remove('activa'));
+  $(p).classList.add('activa');
+  $('hdrInfo').textContent = ses ? `${ses.operador} · ${ses.rol}` : 'Sin sesión';
+  $('panelAdmin').style.display = ses && ses.rol === 'ADMIN' ? 'block' : 'none';
+}
+
+function inicio() {
+  if (!('NDEFReader' in window)) {
+    $('avisoNfc').style.display = 'block';
+    $('avisoNfc').textContent = 'Este navegador no soporta lectura NFC. Use Chrome en un celular Android con NFC activado. (Puede probar el resto de funciones.)';
+  }
+  if (!cfg) return ir('pSetup');
+  if (!sesionValida()) return ir('pLogin');
+  ir('pLectura'); pintarContadores(); pintarLista();
+}
+
+function sesionValida() { return ses && ses.exp > Date.now(); }
+
+/* ================= API ================= */
+async function api(payload) {
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const r = await fetch(cfg.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(Object.assign({ token: cfg.token, pin: ses ? ses.pin : '' }, payload)),
+      signal: ctrl.signal
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(to); }
+}
+
+/* ================= SETUP ================= */
+$('btnGuardarCfg').onclick = () => {
+  const url = $('inUrl').value.trim(), token = $('inToken').value.trim();
+  if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) return msg('msgSetup', 'La URL debe ser de script.google.com y terminar en /exec', true);
+  if (token.length < 32) return msg('msgSetup', 'Token inválido', true);
+  cfg = { url, token }; save(LS.cfg, cfg);
+  $('inToken').value = '';
+  ses = null; localStorage.removeItem(LS.ses);
+  msg('msgSetup', ''); ir('pLogin');
+};
+$('btnCancelarCfg').onclick = () => cfg ? ir(sesionValida() ? 'pLectura' : 'pLogin') : null;
+$('btnIrSetup').onclick = () => {
+  if (!cfg || confirm('¿Cambiar la configuración de este dispositivo?')) { $('inUrl').value = cfg ? cfg.url : ''; ir('pSetup'); }
+};
+
+/* ================= LOGIN ================= */
+$('btnLogin').onclick = login;
+$('inPin').addEventListener('keyup', e => { if (e.key === 'Enter') login(); });
+
+async function login() {
+  const pin = $('inPin').value.trim();
+  if (!/^\d{4,6}$/.test(pin)) return msg('msgLogin', 'Ingrese un PIN de 4 a 6 dígitos', true);
+  $('btnLogin').disabled = true; msg('msgLogin', 'Validando…');
+  try {
+    ses = { pin };
+    const r = await api({ accion: 'login' });
+    if (!r.ok) {
+      ses = null;
+      const txt = r.code === 'NO_AUTORIZADO' ? 'Dispositivo no autorizado. Revise el token en "Configurar dispositivo".' : (r.mensaje || 'Error');
+      return msg('msgLogin', txt, true);
+    }
+    ses = { pin, operador: r.operador, rol: r.rol, exp: Date.now() + SESION_HORAS * 3600000 };
+    save(LS.ses, ses);
+    guardarListas(r);
+    $('inPin').value = ''; msg('msgLogin', '');
+    ir('pLectura'); pintarContadores(); pintarLista(); sincronizar();
+  } catch (e) {
+    ses = null; msg('msgLogin', 'Sin conexión con el servidor. Verifique internet.', true);
+  } finally { $('btnLogin').disabled = false; }
+}
+
+function guardarListas(r) {
+  alumnos = r.alumnos || []; sinLlavero = r.sinLlavero || [];
+  save(LS.alumnos, alumnos); save(LS.sin, sinLlavero);
+  pintarSelect();
+}
+
+$('btnLogout').onclick = () => {
+  if (cola.length && !confirm(`Hay ${cola.length} registros pendientes de envío. Se enviarán al iniciar el próximo turno. ¿Cerrar turno?`)) return;
+  ses = null; localStorage.removeItem(LS.ses); modoEnrolar = false; actualizarModo(); ir('pLogin');
+};
+
+/* ================= NFC ================= */
+$('btnScan').onclick = async () => {
+  if (!('NDEFReader' in window)) return mostrar('error', 'NFC NO DISPONIBLE', 'Use Chrome en Android', 'Active el NFC en Ajustes');
+  try {
+    lector = new NDEFReader();
+    await lector.scan();
+    leyendo = true;
+    lector.onreading = ev => onTag(ev.serialNumber);
+    lector.onreadingerror = () => mostrar('error', 'NO SE PUDO LEER', 'Acerque de nuevo el llavero', 'Si persiste, el tag debe formatearse');
+    $('btnScan').textContent = '● Lectura activa'; $('btnScan').disabled = true;
+    mostrar('', 'LISTO', 'Acerque el llavero', 'a la parte trasera del celular');
+  } catch (e) {
+    mostrar('error', 'NFC BLOQUEADO', e.message || 'Permiso denegado', 'Revise permisos de NFC para este sitio');
+  }
+};
+
+function onTag(serial) {
+  const uid = normUid(serial);
+  if (!uid) return mostrar('error', 'SIN UID', 'Llavero no compatible', '');
+  const ahora = Date.now();
+  if (uid === ultimo.uid && ahora - ultimo.t < 4000) return;
+  ultimo = { uid, t: ahora };
+  if (navigator.vibrate) navigator.vibrate(80);
+  if (!sesionValida()) { ses = null; localStorage.removeItem(LS.ses); return ir('pLogin'); }
+  if (modoEnrolar) return prepararEnrolar(uid);
+  registrar(uid, false);
+}
+
+/* ================= REGISTRO ================= */
+async function registrar(uid, manual) {
+  const local = alumnos.find(a => a.uid === uid);
+  mostrar('enviando', 'ENVIANDO…', local ? local.nombre : 'Llavero ' + uid, local ? local.grado : 'Verificando', local && local.foto);
+  const ts = Date.now();
+  try {
+    const r = await api({ accion: 'registrar', uid, manual: !!manual });
+    procesarRespuesta(r, local);
+  } catch (e) {
+    if (manual) return mostrar('error', 'SIN CONEXIÓN', 'El registro manual requiere internet', '');
+    cola.push({ uid, ts }); save(LS.cola, cola); pintarContadores();
+    mostrar('offline', 'GUARDADO SIN CONEXIÓN', local ? local.nombre : 'Llavero ' + uid, 'Se enviará automáticamente', local && local.foto);
+    agregarReciente(local ? local.nombre : uid, 'Pendiente', 'y');
+    beep(600);
+  }
+}
+
+function procesarRespuesta(r, local) {
+  const a = r.alumno || {};
+  const nombre = a.nombre || (local && local.nombre) || '';
+  const grado = a.grado ? `${a.grado}° ${a.seccion} ${a.nivel}` : (local ? local.grado : '');
+  const foto = a.foto || (local && local.foto);
+  switch (r.code) {
+    case 'REGISTRADO':
+      if (r.estado === 'Puntual') { mostrar('ok', 'PUNTUAL ✓', nombre, `${grado} · ${r.hora}`, foto); agregarReciente(nombre, 'Puntual', 'p'); beep(880); }
+      else { mostrar('warn', `TARDANZA +${r.minTarde} min`, nombre, `${grado} · ${r.hora}`, foto); agregarReciente(nombre, 'Tardanza', 't'); beep(660); }
+      sumarHoy(); break;
+    case 'YA_REGISTRADO':
+      mostrar('info', 'YA REGISTRADO', nombre, `Ingresó hoy a las ${r.hora}`, foto); beep(520); break;
+    case 'NO_RECONOCIDO':
+      mostrar('error', 'LLAVERO NO ASIGNADO', 'UID ' + r.uid, 'Informe a la dirección'); agregarReciente('UID ' + r.uid, 'No asignado', 'e'); beep(300); break;
+    case 'INACTIVO':
+      mostrar('error', 'ALUMNO INACTIVO', nombre, 'Informe a la dirección', foto); beep(300); break;
+    case 'PIN_INVALIDO':
+      ses = null; localStorage.removeItem(LS.ses); ir('pLogin'); msg('msgLogin', 'Su PIN fue desactivado o cambió. Ingrese nuevamente.', true); break;
+    case 'NO_AUTORIZADO':
+      mostrar('error', 'DISPOSITIVO NO AUTORIZADO', 'Este celular fue desactivado', 'Contacte a la dirección'); beep(300); break;
+    default:
+      mostrar('error', 'ERROR', r.mensaje || r.code || 'Desconocido', ''); beep(300);
+  }
+}
+
+/* ================= COLA SIN CONEXIÓN ================= */
+async function sincronizar() {
+  if (sincronizando || !cola.length || !sesionValida() || !cfg) return;
+  sincronizando = true;
+  try {
+    while (cola.length) {
+      const item = cola[0];
+      let r;
+      try { r = await api({ accion: 'registrar', uid: item.uid, ts: item.ts, offline: true }); }
+      catch (e) { break; }                       // sigue sin red: reintentar luego
+      if (r.code === 'PIN_INVALIDO' || r.code === 'NO_AUTORIZADO') break;
+      cola.shift(); save(LS.cola, cola);         // cualquier otra respuesta: procesado
+      if (r.code === 'REGISTRADO') sumarHoy();
+    }
+  } finally { sincronizando = false; pintarContadores(); }
+}
+setInterval(sincronizar, 20000);
+window.addEventListener('online', () => { pintarRed(); sincronizar(); });
+window.addEventListener('offline', pintarRed);
+
+/* ================= ADMIN: ENROLAR Y MANUAL ================= */
+$('btnEnrolar').onclick = () => { modoEnrolar = !modoEnrolar; actualizarModo(); };
+function actualizarModo() {
+  $('btnEnrolar').textContent = 'Modo enrolar: ' + (modoEnrolar ? 'ON' : 'OFF');
+  $('chipModo').style.display = modoEnrolar ? 'inline' : 'none';
+  $('boxEnrolar').style.display = modoEnrolar ? 'block' : 'none';
+  uidPendienteEnrolar = ''; $('uidEnrolar').textContent = '—'; $('btnAsignar').disabled = true;
+  if (modoEnrolar) mostrar('info', 'MODO ENROLAR', 'Acerque un llavero nuevo', 'No se registrará asistencia');
+}
+function pintarSelect() {
+  const s = $('selAlumno'); s.innerHTML = '';
+  if (!sinLlavero.length) { const o = document.createElement('option'); o.textContent = 'No hay alumnos sin llavero'; o.value = ''; s.appendChild(o); return; }
+  sinLlavero.forEach(a => { const o = document.createElement('option'); o.value = a.codigo; o.textContent = `${a.nombre} · ${a.grado} (${a.codigo})`; s.appendChild(o); });
+}
+function prepararEnrolar(uid) {
+  const duenio = alumnos.find(a => a.uid === uid);
+  if (duenio) { mostrar('warn', 'LLAVERO YA ASIGNADO', duenio.nombre, duenio.grado); return; }
+  uidPendienteEnrolar = uid; $('uidEnrolar').textContent = uid;
+  $('btnAsignar').disabled = !sinLlavero.length;
+  mostrar('info', 'LLAVERO NUEVO', 'UID ' + uid, 'Seleccione el alumno y asigne');
+}
+$('btnAsignar').onclick = async () => {
+  const codigo = $('selAlumno').value;
+  if (!uidPendienteEnrolar || !codigo) return;
+  $('btnAsignar').disabled = true;
+  try {
+    const r = await api({ accion: 'enrolar', uid: uidPendienteEnrolar, codigo });
+    if (r.ok) { mostrar('ok', 'LLAVERO ASIGNADO ✓', r.alumno.nombre, 'Código ' + r.alumno.codigo); beep(880); await refrescar(); }
+    else { mostrar('error', 'NO SE ASIGNÓ', r.mensaje || r.code, ''); beep(300); }
+  } catch (e) { mostrar('error', 'SIN CONEXIÓN', 'Enrolar requiere internet', ''); }
+  uidPendienteEnrolar = ''; $('uidEnrolar').textContent = '—';
+};
+$('btnRefrescar').onclick = refrescar;
+async function refrescar() {
+  try { const r = await api({ accion: 'login' }); if (r.ok) guardarListas(r); } catch (e) {}
+}
+$('btnManual').onclick = () => {
+  const uid = normUid($('inUidManual').value);
+  if (!uid) return;
+  $('inUidManual').value = '';
+  registrar(uid, true);
+};
+
+/* ================= UI ================= */
+function mostrar(clase, titulo, nombre, detalle, foto) {
+  const e = $('estado'); e.className = clase || '';
+  $('eTitulo').textContent = titulo || ''; $('eNombre').textContent = nombre || ''; $('eDetalle').textContent = detalle || '';
+  const img = $('foto');
+  if (foto) { img.src = foto; img.style.display = 'block'; img.onerror = () => img.style.display = 'none'; } else img.style.display = 'none';
+}
+function msg(id, t, err) { const m = $(id); m.textContent = t; m.className = 'msg' + (err ? ' error' : ''); }
+function agregarReciente(nombre, estado, cls) {
+  recientes.unshift({ h: horaStr(), nombre, estado, cls, f: hoyStr() });
+  recientes = recientes.filter(r => r.f === hoyStr()).slice(0, 15);
+  save(LS.rec, recientes); pintarLista();
+}
+function pintarLista() {
+  const ul = $('lista'); ul.innerHTML = '';
+  const hoy = recientes.filter(r => r.f === hoyStr());
+  if (!hoy.length) { ul.innerHTML = '<li><span>Sin registros hoy</span><span></span></li>'; return; }
+  hoy.forEach(r => {
+    const li = document.createElement('li');
+    const a = document.createElement('span'); a.textContent = `${r.h.slice(0, 5)}  ${r.nombre}`;
+    const b = document.createElement('span'); b.textContent = r.estado; b.className = r.cls;
+    li.append(a, b); ul.appendChild(li);
+  });
+}
+function sumarHoy() {
+  let h = load(LS.hoy); if (!h || h.f !== hoyStr()) h = { f: hoyStr(), n: 0 };
+  h.n++; save(LS.hoy, h); pintarContadores();
+}
+function pintarContadores() {
+  const h = load(LS.hoy);
+  $('chipHoy').textContent = 'Hoy: ' + (h && h.f === hoyStr() ? h.n : 0);
+  $('chipCola').textContent = 'Pendientes: ' + cola.length;
+  $('chipCola').className = 'chip' + (cola.length ? ' rojo' : '');
+}
+function pintarRed() { $('hdrRed').textContent = navigator.onLine ? '● En línea' : '● Sin conexión'; $('hdrRed').style.color = navigator.onLine ? '#81c995' : '#f28b82'; }
+let audio = null;
+function beep(freq) {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; o.connect(g); g.connect(audio.destination);
+    g.gain.setValueAtTime(0.25, audio.currentTime); g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.25);
+    o.start(); o.stop(audio.currentTime + 0.25);
+  } catch (e) {}
+}
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+pintarRed(); pintarSelect(); inicio();
+</script>
+</body>
+</html>
